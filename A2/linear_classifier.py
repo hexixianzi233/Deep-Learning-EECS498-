@@ -582,7 +582,7 @@ def softmax_loss_vectorized(
     d_coe = p.clone()
     d_coe[idx, y] -= 1 
 
-    dW += X.t().mm(d_coe)
+    dW += X.t().mm(d_coe) # D*N x N*C
     
 
     loss /= num_train

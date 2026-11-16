@@ -147,7 +147,12 @@ def nn_forward_pass(params: Dict[str, torch.Tensor], X: torch.Tensor):
     # shape (N, C).                                                            #
     ############################################################################
     # Replace "pass" statement with your code
-    pass
+    L1 = X.mm(W1) + b1
+    L1[L1 < 0] = 0
+    hidden = L1.clone()
+
+    L2 = hidden.mm(W2) + b2
+    scores = L2.clone()
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -195,7 +200,7 @@ def nn_forward_backward(
     W2, b2 = params["W2"], params["b2"]
     N, D = X.shape
 
-    scores, h1 = nn_forward_pass(params, X)
+    scores, h1 = nn_forward_pass(params, X)  # N*C, N*H
     # If the targets are not given then jump out, we're done
     if y is None:
         return scores
@@ -212,7 +217,17 @@ def nn_forward_backward(
     # (Check Numeric Stability in http://cs231n.github.io/linear-classify/).   #
     ############################################################################
     # Replace "pass" statement with your code
-    pass
+    scores -= scores.max(dim=1, keepdim=True).values  # N*C
+
+    exp_scores = scores.exp()
+    SoftMax = exp_scores / exp_scores.sum(dim=1, keepdim=True) 
+
+    idx = torch.arange(0, N)
+    loss = 0.0
+    loss -= SoftMax[idx, y].log().sum()
+    
+    loss /= N
+    loss += reg * (torch.sum(W1*W1) + torch.sum(W2*W2))
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -226,7 +241,27 @@ def nn_forward_backward(
     # tensor of same size                                                     #
     ###########################################################################
     # Replace "pass" statement with your code
-    pass
+    grad_loss = 1.0 / N
+    grad_scores = grad_loss * SoftMax.clone()
+    grad_scores[idx, y] -= grad_loss * 1   # N*C
+
+    grad_bias2 = grad_scores.sum(dim=0) * 1
+    grad_W2 = h1.t().mm(grad_scores)  # H*N x N*C
+
+    grad_h1 = grad_scores.mm(W2.t()) # N*C x C*H 
+    grad_L1 = grad_h1.clone()
+    grad_L1[h1 <= 0] = 0 # N*H
+
+    grad_bias1 = grad_L1.sum(dim=0) * 1
+    grad_W1 = X.t().mm(grad_L1) # D*N x N*H
+
+    grad_W2 += reg * 2 * W2
+    grad_W1 += reg * 2 * W1
+
+    grads['W1'] = grad_W1
+    grads['W2'] = grad_W2
+    grads['b1'] = grad_bias1
+    grads['b2'] = grad_bias2
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -307,7 +342,8 @@ def nn_train(
         # stored in the grads dictionary defined above.                         #
         #########################################################################
         # Replace "pass" statement with your code
-        pass
+        for param in params:
+            params[param] -= learning_rate * grads[param]
         #########################################################################
         #                             END OF YOUR CODE                          #
         #########################################################################
@@ -365,7 +401,8 @@ def nn_predict(
     # TODO: Implement this function; it should be VERY simple!                #
     ###########################################################################
     # Replace "pass" statement with your code
-    pass
+    scores = loss_func(params, X)
+    y_pred = torch.argmax(scores, dim=1)
     ###########################################################################
     #                              END OF YOUR CODE                           #
     ###########################################################################
@@ -399,7 +436,11 @@ def nn_get_search_params():
     # classifier.                                                             #
     ###########################################################################
     # Replace "pass" statement with your code
-    pass
+    # A narrow search around the strongest region from the coarse sweep.
+    hidden_sizes = [256, 512]
+    regularization_strengths = [9e-4, 1e-3, 1.2e-3]
+    learning_rates = [1.0, 1.1]
+    learning_rate_decays = [0.96, 0.97]
     ###########################################################################
     #                           END OF YOUR CODE                              #
     ###########################################################################
@@ -460,7 +501,61 @@ def find_best_net(
     # automatically like we did on the previous exercises.                      #
     #############################################################################
     # Replace "pass" statement with your code
-    pass
+    (
+        learning_rates,
+        hidden_sizes,
+        regularization_strengths,
+        learning_rate_decays,
+    ) = get_param_set_fn()
+
+    X_train = data_dict["X_train"]
+    y_train = data_dict["y_train"]
+    X_val = data_dict["X_val"]
+    y_val = data_dict["y_val"]
+
+    input_size = X_train.shape[1]
+    num_class = int(y_train.max().item()) + 1
+
+    for LR in learning_rates:
+        for HS in hidden_sizes:
+            for RS in regularization_strengths:
+                for LRD in learning_rate_decays:
+
+                    # Compare hyperparameters under the same initialization and
+                    # minibatch sequence so validation accuracy is reproducible.
+                    torch.manual_seed(0)
+                    net = TwoLayerNet(
+                        input_size=input_size,
+                        hidden_size=HS,
+                        output_size=num_class,
+                        device=X_train.device,
+                        dtype=X_train.dtype
+                    )
+
+                    stat = net.train(
+                        X_train,
+                        y_train,
+                        X_val,
+                        y_val,
+                        learning_rate=LR,
+                        learning_rate_decay=LRD,
+                        reg=RS,
+                        num_iters=3000,
+                        batch_size=1000,
+                    )
+
+                    y_val_pred = net.predict(X_val)
+                    val_acc = (y_val_pred == y_val).float().mean().item()
+
+                    print(
+                        f"lr={LR:g}, hidden={HS:d}, reg={RS:g}, decay={LRD:g}, val_acc={val_acc:.4f}"
+                    )
+
+                    if best_net is None or val_acc > best_val_acc:
+                        best_net = net
+                        best_stat = stat
+                        best_val_acc = val_acc
+
     #############################################################################
     #                               END OF YOUR CODE                            #
     #############################################################################

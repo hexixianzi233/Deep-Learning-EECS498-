@@ -39,7 +39,8 @@ class Linear(object):
         # You will need to reshape the input into rows.                      #
         ######################################################################
         # Replace "pass" statement with your code
-        pass
+        x_flat = x.reshape(x.shape[0], -1)
+        out = x_flat.mm(w) + b
         ######################################################################
         #                        END OF YOUR CODE                            #
         ######################################################################
@@ -68,7 +69,10 @@ class Linear(object):
         # TODO: Implement the linear backward pass.      #
         ##################################################
         # Replace "pass" statement with your code
-        pass
+        x_flat = torch.reshape(x, (x.shape[0], -1))
+        dx = (dout.mm(w.t())).reshape_as(x)
+        dw = x_flat.t().mm(dout)
+        db = torch.sum(dout, dim=0)
         ##################################################
         #                END OF YOUR CODE                #
         ##################################################
@@ -95,7 +99,8 @@ class ReLU(object):
         # in-place operation.                             #
         ###################################################
         # Replace "pass" statement with your code
-        pass
+        out = x.clone()
+        out[out < 0] = 0
         ###################################################
         #                 END OF YOUR CODE                #
         ###################################################
@@ -120,7 +125,9 @@ class ReLU(object):
         # in-place operation.                               #
         #####################################################
         # Replace "pass" statement with your code
-        pass
+        idx = (x <= 0)
+        dx = dout.clone()
+        dx[idx] = 0
         #####################################################
         #                  END OF YOUR CODE                 #
         #####################################################
@@ -202,7 +209,10 @@ class TwoLayerNet(object):
         # weights and biases using the keys 'W2' and 'b2'.                #
         ###################################################################
         # Replace "pass" statement with your code
-        pass
+        self.params['W1'] = torch.randn(input_dim, hidden_dim, dtype=dtype, device=device) * weight_scale
+        self.params['b1'] = torch.zeros(hidden_dim, dtype=dtype, device=device)
+        self.params['W2'] = torch.randn(hidden_dim, num_classes, dtype=dtype, device=device) * weight_scale
+        self.params['b2'] = torch.zeros(num_classes, dtype=dtype, device=device)
         ###############################################################
         #                            END OF YOUR CODE                 #
         ###############################################################
@@ -253,7 +263,12 @@ class TwoLayerNet(object):
         # scores variable.                                          #
         #############################################################
         # Replace "pass" statement with your code
-        pass
+        W1 = self.params['W1']
+        W2 = self.params['W2']
+        b1 = self.params['b1']
+        b2 = self.params['b2']
+        hidden, cache1 = Linear_ReLU.forward(X, W1, b1)
+        scores, cache2 = Linear.forward(hidden, W2, b2)
         ##############################################################
         #                     END OF YOUR CODE                       #
         ##############################################################
@@ -270,12 +285,19 @@ class TwoLayerNet(object):
         # grads[k] holds the gradients for self.params[k]. Don't forget   #
         # to add L2 regularization!                                       #
         #                                                                 #
-        # NOTE: To ensure that your implementation matches ours and       #
-        # you pass the automated tests, make sure that your L2            #
-        # regularization does not include a factor of 0.5.                #
+        
         ###################################################################
         # Replace "pass" statement with your code
-        pass
+        loss, dscores = softmax_loss(scores, y)
+        loss += self.reg * ((W1*W1).sum()+(W2*W2).sum())
+
+        dhidden, dW2, db2 = Linear.backward(dscores, cache2)
+        _, dW1, db1 = Linear_ReLU.backward(dhidden, cache1)
+
+        grads['W1'] = dW1 + self.reg * 2 * W1
+        grads['b1'] = db1
+        grads['W2'] = dW2 + self.reg * 2 * W2
+        grads['b2'] = db2
         ###################################################################
         #                     END OF YOUR CODE                            #
         ###################################################################
@@ -337,7 +359,10 @@ class FullyConnectedNet(object):
         # should be initialized to zero.                                      #
         #######################################################################
         # Replace "pass" statement with your code
-        pass
+        dims = [input_dim] + list(hidden_dims) + [num_classes]
+        for i in range(1, self.num_layers+1):
+            self.params[f'W{i}'] = torch.randn(dims[i-1], dims[i], dtype=dtype, device=device) * weight_scale
+            self.params[f'b{i}'] = torch.zeros(dims[i], dtype=dtype, device=device)
         #######################################################################
         #                         END OF YOUR CODE                            #
         #######################################################################
@@ -401,7 +426,20 @@ class FullyConnectedNet(object):
         # to each dropout forward pass.                                  #
         ##################################################################
         # Replace "pass" statement with your code
-        pass
+        hidden = X
+        caches = {}
+        caches_dropout = {}
+        for i in range(1, self.num_layers):
+            hidden, cache = Linear_ReLU.forward(hidden, self.params[f'W{i}'], self.params[f'b{i}'])
+            caches[i] = cache
+
+            if self.use_dropout:
+                hidden, cache = Dropout.forward(hidden, self.dropout_param)
+                caches_dropout[i] = cache
+
+        i = self.num_layers
+        scores, out_cache = Linear.forward(hidden, self.params[f'W{i}'], self.params[f'b{i}'])
+
         #################################################################
         #                      END OF YOUR CODE                         #
         #################################################################
@@ -423,7 +461,28 @@ class FullyConnectedNet(object):
         # the gradient.                                                     #
         #####################################################################
         # Replace "pass" statement with your code
-        pass
+        loss, dscores = softmax_loss(scores, y)
+
+        i = self.num_layers
+        W = self.params[f'W{i}']
+        
+        loss += 0.5 * self.reg * (W * W).sum()
+
+        dhidden, dW, db = Linear.backward(dscores, out_cache)
+        grads[f'W{i}'] = dW + self.reg * W
+        grads[f'b{i}'] = db
+
+        for i in range(self.num_layers-1, 0, -1):
+            if self.use_dropout:
+                dhidden = Dropout.backward(dhidden, caches_dropout[i])
+                
+            W = self.params[f'W{i}']
+
+            loss += 0.5 * self.reg * (W * W).sum()
+
+            dhidden, dW, db = Linear_ReLU.backward(dhidden, caches[i])
+            grads[f'W{i}'] = dW + self.reg * W
+            grads[f'b{i}'] = db
         ###########################################################
         #                   END OF YOUR CODE                      #
         ###########################################################
@@ -432,14 +491,21 @@ class FullyConnectedNet(object):
 
 
 def create_solver_instance(data_dict, dtype, device):
-    model = TwoLayerNet(hidden_dim=200, dtype=dtype, device=device)
+    model = TwoLayerNet(hidden_dim=512, dtype=dtype, device=device)
     #############################################################
     # TODO: Use a Solver instance to train a TwoLayerNet that   #
     # achieves at least 50% accuracy on the validation set.     #
     #############################################################
-    solver = None
     # Replace "pass" statement with your code
-    pass
+    solver = Solver(
+        model, 
+        data_dict, 
+        optim_config={'learning_rate': 1.1},
+        lr_decay = 0.97,
+        batch_size = 1000,
+        num_epochs = 20,
+        device=device
+    )
     ##############################################################
     #                    END OF YOUR CODE                        #
     ##############################################################
@@ -451,8 +517,8 @@ def get_three_layer_network_params():
     # TODO: Change weight_scale and learning_rate so your         #
     # model achieves 100% training accuracy within 20 epochs.     #
     ###############################################################
-    weight_scale = 1e-2   # Experiment with this!
-    learning_rate = 1e-4  # Experiment with this!
+    weight_scale = 1e0   # Experiment with this!
+    learning_rate = 1e-2  # Experiment with this!
     # Replace "pass" statement with your code
     pass
     ################################################################
@@ -466,8 +532,8 @@ def get_five_layer_network_params():
     # TODO: Change weight_scale and learning_rate so your          #
     # model achieves 100% training accuracy within 20 epochs.      #
     ################################################################
-    learning_rate = 2e-3  # Experiment with this!
-    weight_scale = 1e-5   # Experiment with this!
+    learning_rate = 2e-1  # Experiment with this!
+    weight_scale = 1e-1  # Experiment with this!
     # Replace "pass" statement with your code
     pass
     ################################################################
@@ -513,7 +579,8 @@ def sgd_momentum(w, dw, config=None):
     # update the velocity v.                                         #
     ##################################################################
     # Replace "pass" statement with your code
-    pass
+    v = config['momentum'] * v - config['learning_rate'] * dw
+    next_w = w + v
     ###################################################################
     #                           END OF YOUR CODE                      #
     ###################################################################
@@ -547,7 +614,13 @@ def rmsprop(w, dw, config=None):
     # config['cache'].                                                        #
     ###########################################################################
     # Replace "pass" statement with your code
-    pass
+    cache = config['cache']
+    decay_rate = config['decay_rate']
+    
+    cache = decay_rate * cache + (1 - decay_rate) * dw**2
+    next_w = w - config['learning_rate'] * dw / (cache.sqrt() + config['epsilon'])
+
+    config['cache'] = cache
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -567,6 +640,13 @@ def adam(w, dw, config=None):
     - m: Moving average of gradient.
     - v: Moving average of squared gradient.
     - t: Iteration number.
+
+    t is your iteration counter going from 1 to infinity
+    m = beta1*m + (1-beta1)*dx
+    mt = m / (1-beta1**t)
+    v = beta2*v + (1-beta2)*(dx**2)
+    vt = v / (1-beta2**t)
+    x += - learning_rate * mt / (np.sqrt(vt) + eps)
     """
     if config is None:
         config = {}
@@ -588,7 +668,22 @@ def adam(w, dw, config=None):
     # using it in any calculations.                                          #
     ##########################################################################
     # Replace "pass" statement with your code
-    pass
+    b1 = config['beta1']
+    b2 = config['beta2']
+    eps = config['epsilon']
+    m = config['m']
+    v = config['v']
+    t = config['t'] + 1
+
+    m = b1 * m + (1 - b1) * dw
+    mt = m / (1 - b1**t)
+    v = b2 * v + (1 - b2) * dw**2
+    vt = v / (1 - b2**t)
+    next_w = w - config['learning_rate'] * mt / (vt.sqrt() + eps)
+
+    config['m'] = m
+    config['v'] = v
+    config['t'] = t
     #########################################################################
     #                              END OF YOUR CODE                         #
     #########################################################################
@@ -641,7 +736,9 @@ class Dropout(object):
             # Store the dropout mask in the mask variable.               #
             ##############################################################
             # Replace "pass" statement with your code
-            pass
+            mask = torch.rand_like(x) >= p
+
+            out = x * mask / (1 - p)
             ##############################################################
             #                   END OF YOUR CODE                         #
             ##############################################################
@@ -651,7 +748,7 @@ class Dropout(object):
             # inverted dropout.                                          #
             ##############################################################
             # Replace "pass" statement with your code
-            pass
+            out = x
             ##############################################################
             #                      END OF YOUR CODE                      #
             ##############################################################
@@ -678,7 +775,7 @@ class Dropout(object):
             # inverted dropout                                        #
             ###########################################################
             # Replace "pass" statement with your code
-            pass
+            dx = dout * mask / (1 - dropout_param['p'])
             ###########################################################
             #                     END OF YOUR CODE                    #
             ###########################################################

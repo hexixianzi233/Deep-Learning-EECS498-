@@ -51,7 +51,23 @@ class Conv(object):
         # You are NOT allowed to use anything in torch.nn in other places. #
         ####################################################################
         # Replace "pass" statement with your code
-        pass
+        N, C, H, W = x.shape
+        F, _, HH, WW = w.shape
+        stride = conv_param['stride']
+        pad = conv_param['pad']
+
+        x_pad = torch.nn.functional.pad(x, (pad, pad, pad, pad))
+        H_out = (H - HH + 2 * pad) // stride + 1
+        W_out = (W - WW + 2 * pad) // stride + 1
+        out = x.new_zeros((N, F, H_out, W_out))
+
+        for n in range(N):
+            for f in range(F):
+                for i in range(H_out):
+                    for j in range(W_out):
+                        top = i * stride
+                        left = j * stride
+                        out[n, f, i, j] = (x_pad[n, :, top:top+HH, left:left+WW] * w[f]).sum() + b[f]
         #####################################################################
         #                          END OF YOUR CODE                         #
         #####################################################################
@@ -59,7 +75,7 @@ class Conv(object):
         return out, cache
 
     @staticmethod
-    def backward(dout, cache):
+    def backward(dout: torch.Tensor, cache):
         """
         A naive implementation of the backward pass for a convolutional layer.
           Inputs:
@@ -76,7 +92,30 @@ class Conv(object):
         # TODO: Implement the convolutional backward pass.            #
         ###############################################################
         # Replace "pass" statement with your code
-        pass
+        x, w, b, conv_param = cache
+        N, C, H, W = x.shape
+        F, _, HH, WW = w.shape
+        stride = conv_param['stride']
+        pad = conv_param['pad']
+        H_out, W_out = dout.shape[2:]
+
+        x_pad = torch.nn.functional.pad(x, (pad, pad, pad, pad))
+        dw = torch.zeros_like(w)
+        dx_pad = torch.zeros_like(x_pad)
+
+        for i in range(H_out):
+            for j in range(W_out):
+                top = i * stride
+                left = j * stride
+
+                patch = x_pad[:, :, top:top+HH, left:left+WW] # N * C * HH * WW
+                dpatch = dout[:, :, i, j] # N * F
+
+                dw += (dpatch.t().mm(patch.reshape(N, -1))).reshape_as(w)
+                dx_pad[:, :, top:top+HH, left:left+WW] += (dpatch.mm(w.reshape(F, -1))).reshape_as(patch)
+
+        dx = dx_pad[:, :, pad:pad+H, pad:pad+W]
+        db = dout.sum(dim=(0, 2, 3))
         ###############################################################
         #                       END OF YOUR CODE                      #
         ###############################################################
@@ -109,7 +148,18 @@ class MaxPool(object):
         # TODO: Implement the max-pooling forward pass                     #
         ####################################################################
         # Replace "pass" statement with your code
-        pass
+        N, C, H, W = x.shape
+        pool_height, pool_width, stride = pool_param['pool_height'], pool_param['pool_width'], pool_param['stride']
+
+        H_out = (H - pool_height) // stride + 1
+        W_out = (W - pool_width) // stride + 1
+
+        out = x.new_zeros((N, C, H_out, W_out))
+        for i in range(H_out):
+            for j in range(W_out):
+                top = i * stride
+                left = j * stride
+                out[:, :, i, j] = x[:, :, top:top+pool_height, left:left+pool_width].amax(dim = (2, 3)) 
         ####################################################################
         #                         END OF YOUR CODE                         #
         ####################################################################
@@ -131,7 +181,25 @@ class MaxPool(object):
         # TODO: Implement the max-pooling backward pass                     #
         #####################################################################
         # Replace "pass" statement with your code
-        pass
+        x, pool_param = cache
+        pool_height, pool_width, stride = pool_param['pool_height'], pool_param['pool_width'], pool_param['stride']
+        N, C , H_out, W_out = dout.shape
+        
+        dx = torch.zeros_like(x)
+        n = torch.arange(N)[:, None]  # N * 1
+        c = torch.arange(C)[None, :]  # 1 * C
+
+        for i in range(H_out):
+            for j in range(W_out):
+                top = i * stride
+                left = j * stride
+                patch = x[:, :, top:top+pool_height, left:left+pool_width]
+
+                idx = patch.flatten(2).argmax(dim=2) 
+                row = top + idx // pool_width
+                col = left + idx % pool_width
+
+                dx[n, c, row, col] += dout[:, :, i, j]
         ####################################################################
         #                          END OF YOUR CODE                        #
         ####################################################################
@@ -194,7 +262,17 @@ class ThreeLayerConvNet(object):
         # look at the start of the loss() function to see how that happens.  #
         ######################################################################
         # Replace "pass" statement with your code
-        pass
+        C, H, W = input_dims
+        pool_dim = num_filters * (H // 2) * (W // 2)
+        
+        self.params['W1'] = weight_scale * torch.randn(num_filters, C, filter_size, filter_size, dtype=dtype, device=device)
+        self.params['b1'] = torch.zeros(num_filters, dtype=dtype, device=device)
+
+        self.params['W2'] = weight_scale * torch.randn(pool_dim, hidden_dim, dtype=dtype, device=device)
+        self.params['b2'] = torch.zeros(hidden_dim, dtype=dtype, device=device)
+
+        self.params['W3'] = weight_scale * torch.randn(hidden_dim, num_classes, dtype=dtype, device=device)
+        self.params['b3'] = torch.zeros(num_classes, dtype=dtype, device=device)
         ######################################################################
         #                            END OF YOUR CODE                        #
         ######################################################################
@@ -243,7 +321,9 @@ class ThreeLayerConvNet(object):
         # above                                                              #
         ######################################################################
         # Replace "pass" statement with your code
-        pass
+        pool, cache1 = Conv_ReLU_Pool.forward(X, W1, b1, conv_param, pool_param)
+        hidden, cache2 = Linear_ReLU.forward(pool, W2, b2)
+        scores, cache3 = Linear.forward(hidden, W3, b3)
         ######################################################################
         #                             END OF YOUR CODE                       #
         ######################################################################
@@ -264,7 +344,19 @@ class ThreeLayerConvNet(object):
         # does not include a factor of 0.5                                 #
         ####################################################################
         # Replace "pass" statement with your code
-        pass
+        loss, dscores = softmax_loss(scores, y)
+        loss += self.reg * ((W1*W1).sum() + (W2*W2).sum() + (W3*W3).sum())
+
+        dhidden, dW3, db3 = Linear.backward(dscores, cache3)
+        dpool, dW2, db2 = Linear_ReLU.backward(dhidden, cache2)
+        _, dW1, db1 = Conv_ReLU_Pool.backward(dpool, cache1)
+
+        grads['W3'] = dW3 + 2 * self.reg * W3
+        grads['b3'] = db3
+        grads['W2'] = dW2 + 2 * self.reg * W2
+        grads['b2'] = db2
+        grads['W1'] = dW1 + 2 * self.reg * W1
+        grads['b1'] = db1
         ###################################################################
         #                             END OF YOUR CODE                    #
         ###################################################################
@@ -348,7 +440,38 @@ class DeepConvNet(object):
         # initilized to ones and zeros respectively.                        #
         #####################################################################
         # Replace "pass" statement with your code
-        pass
+        C_in, H, W = input_dims
+
+        for i, C_out in enumerate(num_filters):
+            layer = i + 1
+
+            if  weight_scale == 'kaiming':
+                weight = kaiming_initializer(C_in, C_out, K=3, device=device, dtype=dtype)
+            else:
+                weight = weight_scale * torch.randn(C_out, C_in, 3, 3, device=device, dtype=dtype)
+
+            self.params[f'W{layer}'] = weight
+            self.params[f'b{layer}'] = torch.zeros(C_out, device=device, dtype=dtype)
+
+            if self.batchnorm:
+                self.params[f'gamma{layer}'] = torch.ones(C_out, device=device, dtype=dtype)
+                self.params[f'beta{layer}'] = torch.zeros(C_out, device=device, dtype=dtype)
+
+            C_in = C_out
+            if i in max_pools:
+                H //= 2
+                W //= 2
+
+        L_dim = C_in * H * W
+        layer = self.num_layers
+
+        if  weight_scale == 'kaiming':
+            weight = kaiming_initializer(L_dim, num_classes, relu=False, device=device, dtype=dtype)
+        else:
+            weight = weight_scale * torch.randn(L_dim, num_classes, device=device, dtype=dtype)
+
+        self.params[f'W{layer}'] = weight
+        self.params[f'b{layer}'] = torch.zeros(num_classes, device=device, dtype=dtype)
         ################################################################
         #                      END OF YOUR CODE                        #
         ################################################################
@@ -455,7 +578,32 @@ class DeepConvNet(object):
         # layers, to simplify your implementation.              #
         #########################################################
         # Replace "pass" statement with your code
-        pass
+        input = X
+        caches = {}
+
+        for i in range(1, self.num_layers):
+            W = self.params[f'W{i}']
+            b = self.params[f'b{i}']
+
+            if self.batchnorm:
+                gamma = self.params[f'gamma{i}']
+                beta = self.params[f'beta{i}']
+                bn_param = self.bn_params[i-1]
+
+                if i-1 in self.max_pools:
+                    input, cache = Conv_BatchNorm_ReLU_Pool.forward(input, W, b, gamma, beta, conv_param, bn_param, pool_param)
+                else:
+                    input, cache = Conv_BatchNorm_ReLU.forward(input, W, b, gamma, beta, conv_param, bn_param)
+            else:
+                if i-1 in self.max_pools:
+                    input, cache = Conv_ReLU_Pool.forward(input, W, b, conv_param, pool_param)
+                else:
+                    input, cache = Conv_ReLU.forward(input, W, b, conv_param)
+            caches[i] = cache
+
+        i += 1
+        scores, out_cache = Linear.forward(input, self.params[f'W{i}'], self.params[f'b{i}'])
+        
         #####################################################
         #                 END OF YOUR CODE                  #
         #####################################################
@@ -476,7 +624,38 @@ class DeepConvNet(object):
         # does not include a factor of 0.5                                #
         ###################################################################
         # Replace "pass" statement with your code
-        pass
+        loss, dscores = softmax_loss(scores, y)
+
+        i = self.num_layers
+        W = self.params[f'W{i}']
+
+        loss += self.reg * (W * W).sum()
+
+        dout, dW, db = Linear.backward(dscores, out_cache)
+        grads[f'W{i}'] = dW + 2 * self.reg * W
+        grads[f'b{i}'] = db
+
+        for i in range(self.num_layers-1, 0, -1):
+            W = self.params[f'W{i}']
+
+            loss += self.reg * (W * W).sum()
+
+            if self.batchnorm:
+
+                if i-1 in self.max_pools:
+                    dout, dW, db, dgamma, dbeta = Conv_BatchNorm_ReLU_Pool.backward(dout, caches[i])
+                else:
+                    dout, dW, db, dgamma, dbeta = Conv_BatchNorm_ReLU.backward(dout, caches[i])
+                grads[f'gamma{i}'] = dgamma
+                grads[f'beta{i}'] = dbeta
+            else:
+                if i-1 in self.max_pools:
+                    dout, dW, db = Conv_ReLU_Pool.backward(dout, caches[i])
+                else:
+                    dout, dW, db = Conv_ReLU.backward(dout, caches[i])
+            
+            grads[f'W{i}'] = dW + 2 * self.reg * W
+            grads[f'b{i}'] = db
         #############################################################
         #                       END OF YOUR CODE                    #
         #############################################################
@@ -485,14 +664,13 @@ class DeepConvNet(object):
 
 
 def find_overfit_parameters():
-    weight_scale = 2e-3   # Experiment with this!
-    learning_rate = 1e-5  # Experiment with this!
     ###########################################################
     # TODO: Change weight_scale and learning_rate so your     #
     # model achieves 100% training accuracy within 30 epochs. #
     ###########################################################
     # Replace "pass" statement with your code
-    pass
+    weight_scale = 1e1
+    learning_rate = 1e-1
     ###########################################################
     #                       END OF YOUR CODE                  #
     ###########################################################
@@ -507,7 +685,28 @@ def create_convolutional_solver_instance(data_dict, dtype, device):
     # CIFAR-10 within 60 seconds.                           #
     #########################################################
     # Replace "pass" statement with your code
-    pass
+    model = DeepConvNet(
+        input_dims=data_dict['X_train'].shape[1:],
+        num_classes=10,
+        num_filters=[32, 32, 64, 64],
+        max_pools=[1, 3],
+        weight_scale='kaiming',
+        batchnorm=False,
+        reg=1e-5,
+        dtype=dtype, 
+        device=device
+    )
+    solver = Solver(
+        model,
+        data_dict,
+        update_rule=adam,
+        optim_config={'learning_rate':1e-3},
+        lr_decay=0.95,
+        batch_size=128,
+        num_epochs=20,
+        print_every=200,
+        device=device
+    )
     #########################################################
     #                  END OF YOUR CODE                     #
     #########################################################
@@ -549,7 +748,7 @@ def kaiming_initializer(Din, Dout, K=None, relu=True, device='cpu',
         # and device.                                                     #
         ###################################################################
         # Replace "pass" statement with your code
-        pass
+        weight = (gain / Din) ** 0.5 * torch.randn(Din, Dout, dtype=dtype, device=device)
         ###################################################################
         #                            END OF YOUR CODE                     #
         ###################################################################
@@ -563,7 +762,7 @@ def kaiming_initializer(Din, Dout, K=None, relu=True, device='cpu',
         # and device.                                                     #
         ###################################################################
         # Replace "pass" statement with your code
-        pass
+        weight = (gain / (Din * K * K)) ** 0.5 * torch.randn(Dout, Din, K, K, dtype=dtype, device=device)
         ###################################################################
         #                         END OF YOUR CODE                        #
         ###################################################################
@@ -652,7 +851,17 @@ class BatchNorm(object):
             # (https://arxiv.org/abs/1502.03167) might prove to be helpful.  #
             ##################################################################
             # Replace "pass" statement with your code
-            pass
+            mean = x.mean(dim=0)
+            var = x.var(dim=0, unbiased=False)
+            std_var = (var + eps).sqrt()
+
+            x_hat = (x - mean) / std_var
+            out = gamma * x_hat + beta
+
+            cache = (x, x_hat, gamma, std_var, mean)
+
+            running_mean = momentum * running_mean + (1 - momentum) * mean;
+            running_var = momentum * running_var + (1 - momentum) * var
             ################################################################
             #                           END OF YOUR CODE                   #
             ################################################################
@@ -665,7 +874,8 @@ class BatchNorm(object):
             # in the out variable.                                         #
             ################################################################
             # Replace "pass" statement with your code
-            pass
+            x_hat = (x - running_mean) / (running_var + eps).sqrt()
+            out = gamma * x_hat + beta
             ################################################################
             #                      END OF YOUR CODE                        #
             ################################################################
@@ -707,7 +917,17 @@ class BatchNorm(object):
         # Don't forget to implement train and test mode separately.         #
         #####################################################################
         # Replace "pass" statement with your code
-        pass
+        x, x_hat, gamma, std_var, mean = cache
+        N = x.shape[0]
+
+        dbeta = dout.sum(dim=0)
+        dgamma = (dout * x_hat).sum(dim=0)
+        dx_hat = dout * gamma
+
+        dvar = -0.5 * (dx_hat * (x - mean)).sum(dim=0) * std_var**(-3)
+        dmean = -dx_hat.sum(dim=0) / std_var + dvar * (-2 / N) * (x - mean).sum(dim=0)
+
+        dx = dx_hat / std_var + dvar * (2 / N) * (x - mean) + dmean / N
         #################################################################
         #                      END OF YOUR CODE                         #
         #################################################################
@@ -740,7 +960,14 @@ class BatchNorm(object):
         # single 80-character line.                                       #
         ###################################################################
         # Replace "pass" statement with your code
-        pass
+        x, x_hat, gamma, std_var, mean = cache
+        N = x.shape[0]
+
+        dbeta = dout.sum(dim=0)
+        dgamma = (dout * x_hat).sum(dim=0)
+        dx_hat = dout * gamma
+
+        dx = gamma / std_var * (dout - dout.mean(dim=0) - x_hat * (dout * x_hat).mean(dim=0))
         #################################################################
         #                        END OF YOUR CODE                       #
         #################################################################
@@ -788,7 +1015,12 @@ class SpatialBatchNorm(object):
         # ours is less than five lines.                                #
         ################################################################
         # Replace "pass" statement with your code
-        pass
+        N, C, H, W = x.shape
+        x_flat = x.permute(0, 2, 3, 1).reshape(-1, C)
+
+        out_flat, cache = BatchNorm.forward(x_flat, gamma, beta, bn_param)
+
+        out = out_flat.reshape(N, H, W, C).permute(0, 3, 1, 2)
         ################################################################
         #                       END OF YOUR CODE                       #
         ################################################################
@@ -819,7 +1051,12 @@ class SpatialBatchNorm(object):
         # ours is less than five lines.                                 #
         #################################################################
         # Replace "pass" statement with your code
-        pass
+        N, C, H, W = dout.shape
+        dout_flat = dout.permute(0, 2, 3, 1).reshape(-1, C)
+
+        dx_flat, dgamma, dbeta = BatchNorm.backward(dout_flat, cache)
+
+        dx = dx_flat.reshape(N, H, W, C).permute(0, 3, 1, 2)
         ##################################################################
         #                       END OF YOUR CODE                         #
         ##################################################################

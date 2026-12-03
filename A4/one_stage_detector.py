@@ -60,7 +60,14 @@ class FCOSPredictionNetwork(nn.Module):
         stem_cls = []
         stem_box = []
         # Replace "pass" statement with your code
-        pass
+        for stem in (stem_cls, stem_box):
+            prev_channels = in_channels
+            for out_channels in stem_channels:
+                conv = nn.Conv2d(prev_channels, out_channels, kernel_size=3, stride=1, padding=1)
+                nn.init.normal(conv.weight, mean=0, std=0.01)
+                nn.init.zeros_(conv.bias)
+                stem.extend([conv, nn.ReLU()])
+                prev_channels = out_channels
 
         # Wrap the layers defined by student into a `nn.Sequential` module:
         self.stem_cls = nn.Sequential(*stem_cls)
@@ -88,7 +95,14 @@ class FCOSPredictionNetwork(nn.Module):
         self.pred_ctr = None  # Centerness conv
 
         # Replace "pass" statement with your code
-        pass
+        head_channels = stem_channels[-1] if stem_channels else in_channels
+        self.pred_cls = nn.Conv2d(head_channels, num_classes, kernel_size=3, stride=1, padding=1)
+        self.pred_box = nn.Conv2d(head_channels, 4, kernel_size=3, stride=1, padding=1)
+        self.pred_ctr = nn.Conv2d(head_channels, 1, kernel_size=3, stride=1, padding=1)
+
+        for layer in (self.pred_cls, self.pred_box, self.pred_ctr):
+            nn.init.normal(layer.weight, mean=0, std=0.01)
+            nn.init.zeros_(layer.bias)
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -135,7 +149,17 @@ class FCOSPredictionNetwork(nn.Module):
         centerness_logits = {}
 
         # Replace "pass" statement with your code
-        pass
+        for level, feat in feats_per_fpn_level.items():
+            cls_feat = self.stem_cls(feat)
+            box_feat = self.stem_box(feat)
+
+            cls = self.pred_cls(cls_feat)
+            box = self.pred_box(box_feat)
+            ctr = self.pred_ctr(box_feat)
+
+            class_logits[level] = cls.permute(0, 3, 2, 1).flatten(1, 2)
+            boxreg_deltas[level] = box.permute(0, 3, 2, 1).flatten(1, 2)
+            centerness_logits[level] = ctr.permute(0, 3, 2, 1).flatten(1, 2)
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -189,13 +213,13 @@ def fcos_match_locations_to_gt(
         # Get stride for this FPN level.
         stride = strides_per_fpn_level[level_name]
 
-        x, y = centers.unsqueeze(dim=2).unbind(dim=1)
-        x0, y0, x1, y1 = gt_boxes[:, :4].unsqueeze(dim=0).unbind(dim=2)
-        pairwise_dist = torch.stack([x - x0, y - y0, x1 - x, y1 - y], dim=2)
+        x, y = centers.unsqueeze(dim=2).unbind(dim=1)  # (H * W, 2, 1) -> (HW, 1)
+        x0, y0, x1, y1 = gt_boxes[:, :4].unsqueeze(dim=0).unbind(dim=2)  # (1, M)
+        pairwise_dist = torch.stack([x - x0, y - y0, x1 - x, y1 - y], dim=2) # (HW, M, 4)
 
         # Pairwise distance between every feature center and GT box edges:
         # shape: (num_gt_boxes, num_centers_this_level, 4)
-        pairwise_dist = pairwise_dist.permute(1, 0, 2)
+        pairwise_dist = pairwise_dist.permute(1, 0, 2) # (M, HW, 4)
 
         # The original FCOS anchor matching rule: anchor point must be inside GT.
         match_matrix = pairwise_dist.min(dim=2).values > 0
@@ -270,7 +294,12 @@ def fcos_get_deltas_from_locations(
     deltas = None
 
     # Replace "pass" statement with your code
-    pass
+    xc, yc = locations.unbind(dim=1)
+    x1, y1, x2, y2 = gt_boxes[:, :4].unbind(dim=1)
+
+    deltas = torch.stack([xc - x1, yc - y1, x2 - xc, y2 - yc], dim=1) / stride
+    _idx = gt_boxes[:, 0] < 0
+    deltas[_idx, :] = -1
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -312,7 +341,10 @@ def fcos_apply_deltas_to_locations(
     # box. Make sure to clip them to zero.                                   #
     ##########################################################################
     # Replace "pass" statement with your code
-    pass
+    xc, yc = locations.unbind(dim=1)
+    dx1, dy1, dx2, dy2 = (deltas.clip(min=0) * stride).unbind(dim=1)
+
+    output_boxes = torch.stack([xc - dx1, yc - dy1, xc + dx2, yc + dy2], dim=1)
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -342,7 +374,14 @@ def fcos_make_centerness_targets(deltas: torch.Tensor):
     ##########################################################################
     centerness = None
     # Replace "pass" statement with your code
-    pass
+    l, t, r, b = deltas.unbind(dim=1)
+
+    horizontal = torch.min(l, r) / torch.max(l, r)
+    vertical = torch.min(t, b) / torch.max(t, b)
+
+    centerness = torch.sqrt(horizontal * vertical)
+    _idx = (deltas == -1).all(dim=1)
+    centerness[_idx] = -1
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -372,7 +411,8 @@ class FCOS(nn.Module):
         self.backbone = None
         self.pred_net = None
         # Replace "pass" statement with your code
-        pass
+        self.backbone = DetectorBackboneWithFPN(out_channels=fpn_channels)
+        self.pred_net = FCOSPredictionNetwork(num_classes, fpn_channels, stem_channels)
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -416,8 +456,8 @@ class FCOS(nn.Module):
         # Feel free to delete this line: (but keep variable names same)
         pred_cls_logits, pred_boxreg_deltas, pred_ctr_logits = None, None, None
         # Replace "pass" statement with your code
-        pass
-
+        fpn_feats = self.backbone.forward(images)
+        pred_cls_logits, pred_boxreg_deltas, pred_ctr_logits = self.pred_net.forward(fpn_feats)
         ######################################################################
         # TODO: Get absolute co-ordinates `(xc, yc)` for every location in
         # FPN levels.
@@ -428,7 +468,16 @@ class FCOS(nn.Module):
         # Feel free to delete this line: (but keep variable names same)
         locations_per_fpn_level = None
         # Replace "pass" statement with your code
-        pass
+        fpn_shapes = {level: feat.shape for level, feat in fpn_feats.items()}
+
+        strides = self.backbone.fpn_strides
+
+        locations_per_fpn_level = get_fpn_location_coords(
+            fpn_shapes, 
+            strides,
+            dtype=images.dtype,
+            device=images.device
+        )
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -454,13 +503,29 @@ class FCOS(nn.Module):
         # boxes for locations per FPN level, per image. Fill this list:
         matched_gt_boxes = []
         # Replace "pass" statement with your code
-        pass
-
+        matched_gt_boxes = [
+            fcos_match_locations_to_gt(
+                locations_per_fpn_level,
+                strides,
+                gt_boxes_per_image
+            )
+            for gt_boxes_per_image in gt_boxes
+        ]
         # Calculate GT deltas for these matched boxes. Similar structure
         # as `matched_gt_boxes` above. Fill this list:
         matched_gt_deltas = []
         # Replace "pass" statement with your code
-        pass
+        matched_gt_deltas = [
+            {
+                level_name: fcos_get_deltas_from_locations(
+                    locations_per_fpn_level[level_name],
+                    match_boxes_this_level,
+                    strides[level_name]
+                )
+                for level_name, match_boxes_this_level in match_boxes.items()
+            }
+            for match_boxes in matched_gt_boxes
+        ]
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -493,8 +558,27 @@ class FCOS(nn.Module):
         loss_cls, loss_box, loss_ctr = None, None, None
 
         # Replace "pass" statement with your code
-        pass
-        ######################################################################
+        class_id = matched_gt_boxes[:, :, 4].long()
+        class_targets = F.one_hot(class_id + 1, num_classes=self.num_classes + 1)
+        class_targets = class_targets[:, :, 1:].to(pred_cls_logits.dtype)
+
+        loss_cls = sigmoid_focal_loss(
+            pred_cls_logits, class_targets
+        )
+
+        loss_box = 0.25 * F.l1_loss(
+            pred_boxreg_deltas, matched_gt_deltas, reduction="none"
+        )   
+        loss_box[class_id < 0] *= 0.0
+
+        gt_ctr = fcos_make_centerness_targets(matched_gt_deltas.reshape(-1, 4))
+        gt_ctr = gt_ctr.reshape_as(class_id)
+        loss_ctr = F.binary_cross_entropy_with_logits(
+            pred_ctr_logits.squeeze(dim=-1), gt_ctr, reduction="none"
+        )
+        loss_ctr[class_id < 0] *= 0.0
+        
+         ######################################################################
         #                            END OF YOUR CODE                        #
         ######################################################################
         # Sum all locations and average by the EMA of foreground locations.
@@ -589,19 +673,24 @@ class FCOS(nn.Module):
             )
             # Step 1:
             # Replace "pass" statement with your code
-            pass
+            level_pred_scores, level_pred_classes = level_pred_scores.max(dim=1)
 
             # Step 2:
             # Replace "pass" statement with your code
-            pass
+            keep = level_pred_scores > test_score_thresh
+            level_pred_classes = level_pred_classes[keep]
+            level_pred_scores = level_pred_scores[keep]
 
             # Step 3:
             # Replace "pass" statement with your code
-            pass
+            stride = self.backbone.fpn_strides[level_name]
+            level_pred_boxes = fcos_apply_deltas_to_locations(level_deltas[keep], level_locations[keep], stride)
 
             # Step 4: Use `images` to get (height, width) for clipping.
             # Replace "pass" statement with your code
-            pass
+            h, w = images.shape[-2:]
+            level_pred_boxes[:, [0, 2]].clamp_(min=0, max=w)
+            level_pred_boxes[:, [1, 3]].clamp_(min=0, max=h)
             ##################################################################
             #                          END OF YOUR CODE                      #
             ##################################################################

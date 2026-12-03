@@ -165,6 +165,10 @@ A1/cifar-10-batches-py
 A2/cifar-10-batches-py
 A2/mnist_dataset
 A3/cifar-10-batches-py
+A4/data/
+A4/mAP/
+A4/image.png
+Slides/
 
 # Editor settings
 .vscode/

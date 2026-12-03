@@ -84,7 +84,10 @@ class DetectorBackboneWithFPN(nn.Module):
         self.fpn_params = nn.ModuleDict()
 
         # Replace "pass" statement with your code
-        pass
+        for level_name, featrue_shape in dummy_out_shapes:
+            in_channels = featrue_shape[1]
+            self.fpn_params[f"lateral_{level_name}"] = nn.Conv2d(in_channels, out_channels, kernel_size=1)
+            self.fpn_params[f"output_{level_name}"] = nn.Conv2d(out_channels, out_channels,kernel_size=3, stride=1, padding=1)
         ######################################################################
         #                            END OF YOUR CODE                        #
         ######################################################################
@@ -111,7 +114,17 @@ class DetectorBackboneWithFPN(nn.Module):
         ######################################################################
 
         # Replace "pass" statement with your code
-        pass
+        lateral_c3 = self.fpn_params["lateral_c3"](backbone_feats["c3"])
+        lateral_c4 = self.fpn_params["lateral_c4"](backbone_feats["c4"])
+        lateral_c5 = self.fpn_params["lateral_c5"](backbone_feats["c5"])
+
+        merge_c5 = lateral_c5
+        merge_c4 = lateral_c4 + F.interpolate(merge_c5, size=lateral_c4.shape[-2:], mode="nearest")
+        merge_c3 = lateral_c3 + F.interpolate(merge_c4, size=lateral_c3.shape[-2:], mode="nearest")
+
+        fpn_feats["p5"] = self.fpn_params["output_c5"](merge_c5)
+        fpn_feats["p4"] = self.fpn_params["output_c4"](merge_c4)
+        fpn_feats["p3"] = self.fpn_params["output_c3"](merge_c3)
         ######################################################################
         #                            END OF YOUR CODE                        #
         ######################################################################
@@ -157,7 +170,14 @@ def get_fpn_location_coords(
         # TODO: Implement logic to get location co-ordinates below.          #
         ######################################################################
         # Replace "pass" statement with your code
-        pass
+        H, W = feat_shape[-2:]
+
+        xc = (torch.arange(W, dtype=dtype, device=device) + 0.5) * level_stride 
+        yc = (torch.arange(H, dtype=dtype, device=device) + 0.5) * level_stride
+
+        #grid_y, grid_x = torch.meshgrid(yc, xc, indexing='ij')
+        grid_x, grid_y = torch.meshgrid(xc, yc, indexing='ij')
+        location_coords[level_name] = torch.stack((grid_x, grid_y), dim=-1).reshape(-1, 2)
         ######################################################################
         #                             END OF YOUR CODE                       #
         ######################################################################
@@ -196,7 +216,32 @@ def nms(boxes: torch.Tensor, scores: torch.Tensor, iou_threshold: float = 0.5):
     # github.com/pytorch/vision/blob/main/torchvision/csrc/ops/cpu/nms_kernel.cpp
     #############################################################################
     # Replace "pass" statement with your code
-    pass
+    x1, y1, x2, y2 = boxes.unbind(dim=1)
+    areas = (x2- x1) * (y2- y1)
+    order = scores.argsort(descending=True)
+    keep = []
+    skip = torch.zeros_like(order)
+
+    for _i in range(order.numel()):
+        if skip[_i]:
+            continue
+
+        i = order[_i]
+        keep.append(i)
+
+        xx1 = torch.maximum(x1[i], x1[order[_i+1:]])
+        yy1 = torch.maximum(y1[i], y1[order[_i+1:]])
+        xx2 = torch.minimum(x2[i], x2[order[_i+1:]])
+        yy2 = torch.minimum(y2[i], y2[order[_i+1:]])
+
+        w = (xx2 - xx1).clamp(min=0)
+        h = (yy2 - yy1).clamp(min=0)
+        inter = w * h
+        iou = inter / (areas[i] + areas[order[_i+1:]] - inter)
+
+        skip[_i+1:] |= (iou > iou_threshold)
+
+    keep = torch.stack(keep)
     #############################################################################
     #                              END OF YOUR CODE                             #
     #############################################################################

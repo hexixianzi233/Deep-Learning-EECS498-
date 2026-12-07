@@ -61,7 +61,13 @@ class RPNPredictionNetwork(nn.Module):
         # `FCOSPredictionNetwork` for this code block.
         stem_rpn = []
         # Replace "pass" statement with your code
-        pass
+        prev_channels = in_channels
+        for out_channels in stem_channels:
+            conv = nn.Conv2d(prev_channels, out_channels, kernel_size=3, stride=1, padding=1)
+            nn.init.normal_(conv.weight, mean=0, std=0.01)
+            nn.init.zeros_(conv.bias)
+            stem_rpn.extend([conv, nn.ReLU()])
+            prev_channels = out_channels
 
         # Wrap the layers defined by student into a `nn.Sequential` module:
         self.stem_rpn = nn.Sequential(*stem_rpn)
@@ -79,7 +85,9 @@ class RPNPredictionNetwork(nn.Module):
         self.pred_box = None  # Box regression conv
 
         # Replace "pass" statement with your code
-        pass
+        head_channels = stem_channels[-1]
+        self.pred_obj = nn.Conv2d(head_channels, num_anchors, kernel_size=1, stride=1, padding=0)
+        self.pred_box = nn.Conv2d(head_channels, 4 * num_anchors, kernel_size=1, stride=1, padding=0)
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -111,7 +119,16 @@ class RPNPredictionNetwork(nn.Module):
         boxreg_deltas = {}
 
         # Replace "pass" statement with your code
-        pass
+        for level_name, features in feats_per_fpn_level.items():
+            batch_size = features.shape[0]
+            stem_feat = self.stem_rpn(features)
+
+            obj_feat = self.pred_obj(stem_feat)
+            box_feat = self.pred_box(stem_feat)
+
+            object_logits[level_name] = obj_feat.permute(0, 3, 2, 1).flatten(1)
+            boxreg_deltas[level_name] = box_feat.permute(0, 3, 2, 1).reshape(batch_size, -1, 4)
+
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -177,7 +194,15 @@ def generate_fpn_anchors(
             # locations to get top-left and bottom-right co-ordinates.
             ##################################################################
             # Replace "pass" statement with your code
-            pass
+            area = (stride_scale * level_stride) ** 2
+            width = math.sqrt(area / aspect_ratio)
+            height = area / width
+
+            half_wh = torch.tensor([width/2, height/2], dtype=locations.dtype, device=locations.device)
+            top_left = locations - half_wh
+            bottom_right = locations + half_wh
+
+            anchor_boxes.append(torch.cat([top_left, bottom_right], dim=-1))
             ##################################################################
             #                           END OF YOUR CODE                     #
             ##################################################################
@@ -211,7 +236,36 @@ def iou(boxes1: torch.Tensor, boxes2: torch.Tensor) -> torch.Tensor:
     # TODO: Implement the IoU function here.                                 #
     ##########################################################################
     # Replace "pass" statement with your code
-    pass
+    iou = []
+    x11, y11, x12, y12 = boxes1.unbind(dim=1)
+    x21, y21, x22, y22 = boxes2.unbind(dim=1)
+    areas1 = (x12 - x11) * (y12 - y11)
+    areas2 = (x22 - x21) * (y22 - y21)
+
+    # Broadcast version
+    xx1 = torch.maximum(x11[:, None], x21[None, :])
+    yy1 = torch.maximum(y11[:, None], y21[None, :])
+    xx2 = torch.minimum(x12[:, None], x22[None, :])
+    yy2 = torch.minimum(y12[:, None], y22[None, :])
+
+    w = (xx2 - xx1).clamp(min=0)
+    h = (yy2 - yy1).clamp(min=0)
+    inter = w * h
+    iou = inter / (areas1[:, None] + areas2[None, :] - inter)
+
+    # Loop version
+    #for m in range(boxes1.shape[0]):
+    #    xx1 = torch.maximum(x11[m], x21)
+    #    yy1 = torch.maximum(y11[m], y21)
+    #    xx2 = torch.minimum(x12[m], x22)
+    #    yy2 = torch.minimum(y12[m], y22)
+#
+    #    w = (xx2 - xx1).clamp(min=0)
+    #    h = (yy2 - yy1).clamp(min=0)
+    #    inter = w * h
+    #    iou.append(inter / (areas1[m] + areas2 - inter))
+#
+    #iou = torch.stack(iou)
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -298,7 +352,17 @@ def rcnn_get_deltas_from_anchors(
     ##########################################################################
     deltas = None
     # Replace "pass" statement with your code
-    pass
+    an_centers = (anchors[:, 2:] + anchors[:, :2]) / 2
+    gt_centers = (gt_boxes[:, 2:4] + gt_boxes[:, :2]) / 2
+
+    an_whs = (anchors[:, 2:] - anchors[:, :2])
+    gt_whs = (gt_boxes[:, 2:4] - gt_boxes[:, :2])
+
+    dxdy = (gt_centers - an_centers) / an_whs
+    dwdh = torch.log(gt_whs / an_whs)
+    deltas = torch.cat((dxdy, dwdh), dim=-1)
+
+    deltas[(gt_boxes <= 0).all(dim=1)] = -1e8
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -333,7 +397,13 @@ def rcnn_apply_deltas_to_anchors(
     ##########################################################################
     output_boxes = None
     # Replace "pass" statement with your code
-    pass
+    an_centers = (anchors[:, 2:] + anchors[:, :2]) / 2
+    an_whs = (anchors[:, 2:] - anchors[:, :2])
+
+    bxby = an_centers + an_whs * deltas[:, :2]
+    bwbh = an_whs * deltas[:, 2:].exp()
+    output_boxes = torch.cat([bxby - bwbh/2, bxby + bwbh/2], dim=-1)
+    output_boxes[(deltas == -1e8).all(dim=1)] = -1e8
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -504,7 +574,25 @@ class RPN(nn.Module):
             None,
         )
         # Replace "pass" statement with your code
-        pass
+        pred_obj_logits, pred_boxreg_deltas = self.pred_net.forward(feats_per_fpn_level)
+
+        fpn_shapes = {
+            level:feat.shape for level, feat in feats_per_fpn_level.items()
+        }
+
+        locations_per_fpn_level = get_fpn_location_coords(
+            fpn_shapes,
+            strides_per_fpn_level,
+            dtype=feats_per_fpn_level['p3'].dtype,
+            device=feats_per_fpn_level['p3'].device
+        )
+
+        anchors_per_fpn_level = generate_fpn_anchors(
+            locations_per_fpn_level, 
+            strides_per_fpn_level,
+            self.anchor_stride_scale,
+            self.anchor_aspect_ratios
+        )
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -538,13 +626,20 @@ class RPN(nn.Module):
         ######################################################################
         # Combine anchor boxes from all FPN levels - we do not need any
         # distinction of boxes across different levels (for training).
-        anchor_boxes = self._cat_across_fpn_levels(anchors_per_fpn_level, dim=0)
+        anchor_boxes = self._cat_across_fpn_levels(anchors_per_fpn_level, dim=0) # HWaA, 4
 
         # Get matched GT boxes (list of B tensors, each of shape `(H*W*A, 5)`
         # giving matching GT boxes to anchor boxes). Fill this list:
         matched_gt_boxes = []
         # Replace "pass" statement with your code
-        pass
+        matched_gt_boxes = [
+            rcnn_match_anchors_to_gt(
+                anchor_boxes,
+                gt_boxes_per_image,
+                self.anchor_iou_thresholds
+            )
+            for gt_boxes_per_image in gt_boxes
+        ]
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -585,7 +680,23 @@ class RPN(nn.Module):
             # Feel free to delete this line: (but keep variable names same)
             loss_obj, loss_box = None, None
             # Replace "pass" statement with your code
-            pass
+            fg_idx, bg_idx = sample_rpn_training(matched_gt_boxes, self.batch_size_per_image * num_images, 0.5)
+
+            sample_idx = torch.cat((fg_idx, bg_idx))
+
+            gt_deltas = rcnn_get_deltas_from_anchors(anchor_boxes[sample_idx], matched_gt_boxes[sample_idx])
+            gt_deltas[(matched_gt_boxes[sample_idx, 4] < 0), :] = -1e8
+            
+            loss_box = F.l1_loss(
+                pred_boxreg_deltas[sample_idx], gt_deltas, reduction="none"
+            )
+            loss_box[gt_deltas == -1e8] *= 0.0
+
+            gt_objectness = (matched_gt_boxes[sample_idx, 4] >= 0).to(pred_obj_logits.dtype)
+            
+            loss_obj = F.binary_cross_entropy_with_logits(
+                pred_obj_logits[sample_idx], gt_objectness, reduction="none"
+            )
             ##################################################################
             #                         END OF YOUR CODE                       #
             ##################################################################
@@ -653,7 +764,20 @@ class RPN(nn.Module):
                 # different shapes, you need to make some intermediate views.
                 ##############################################################
                 # Replace "pass" statement with your code
-                pass
+                objectness = level_obj_logits[_batch_idx]
+                deltas = level_boxreg_deltas[_batch_idx].clone()
+
+                boxes = rcnn_apply_deltas_to_anchors(deltas, level_anchors)
+                W, H = image_size
+                boxes[:, 0::2].clamp_(min=0, max=W)
+                boxes[:, 1::2].clamp_(min=0, max=H)
+
+                k = min(self.pre_nms_topk, objectness.numel())
+                objectness, idx = objectness.topk(k)
+                boxes = boxes[idx]
+
+                keep = torchvision.ops.nms(boxes, objectness, self.nms_thresh)
+                level_proposals_per_image.append(boxes[keep[:self.post_nms_topk]])
                 ##############################################################
                 #                        END OF YOUR CODE                    #
                 ##############################################################
@@ -719,7 +843,13 @@ class FasterRCNN(nn.Module):
         # `FCOSPredictionNetwork` for this code block.
         cls_pred = []
         # Replace "pass" statement with your code
-        pass
+        prev_channels = backbone.out_channels
+        for out_channels in stem_channels:
+            conv = nn.Conv2d(prev_channels, out_channels, kernel_size=3, stride=1, padding=1)
+            nn.init.normal_(conv.weight, mean=0, std=0.01)
+            nn.init.zeros_(conv.bias)
+            cls_pred.extend([conv, nn.ReLU()])
+            prev_channels = out_channels
 
         ######################################################################
         # TODO: Add an `nn.Flatten` module to `cls_pred`, followed by a linear
@@ -728,7 +858,8 @@ class FasterRCNN(nn.Module):
         # shape from `nn.Flatten` layer.
         ######################################################################
         # Replace "pass" statement with your code
-        pass
+        cls_pred.append(nn.Flatten())
+        cls_pred.append(nn.Linear(prev_channels * roi_size[0] * roi_size[1], num_classes+1))
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -781,7 +912,13 @@ class FasterRCNN(nn.Module):
             level_stride = self.backbone.fpn_strides[level_name]
 
             # Replace "pass" statement with your code
-            pass
+            roi_feats = torchvision.ops.roi_align(
+                level_feats, 
+                level_props, 
+                self.roi_size, 
+                1 / level_stride, 
+                aligned=True
+            )
             ##################################################################
             #                         END OF YOUR CODE                       #
             ##################################################################
@@ -816,18 +953,34 @@ class FasterRCNN(nn.Module):
         # There are no neutral proposals in second-stage.
         ######################################################################
         matched_gt_boxes = []
-        for _idx in range(len(gt_boxes)):
-            # Get proposals per image from this dictionary of list of tensors.
-            proposals_per_fpn_level_per_image = {
-                level_name: prop[_idx]
-                for level_name, prop in output_dict["proposals"].items()
-            }
-            proposals_per_image = self._cat_across_fpn_levels(
-                proposals_per_fpn_level_per_image, dim=0
-            )
-            gt_boxes_per_image = gt_boxes[_idx]
-            # Replace "pass" statement with your code
-            pass
+        matched_gt_boxes = []
+        for level_name in feats_per_fpn_level:
+            for proposals_per_image, gt_boxes_per_image in zip(
+                proposals_per_fpn_level[level_name], gt_boxes
+            ):
+                matched_gt_boxes.append(
+                    rcnn_match_anchors_to_gt(
+                        proposals_per_image, gt_boxes_per_image, (0.5, 0.5)
+                    )
+                )
+        #for _idx in range(len(gt_boxes)):
+        #    # Get proposals per image from this dictionary of #list of tensors.
+        #    proposals_per_fpn_level_per_image = {
+        #        level_name: prop[_idx]
+        #        for level_name, prop in output_dict#["proposals"].items()
+        #    }
+        #    proposals_per_image = self._cat_across_fpn_levels(
+        #        proposals_per_fpn_level_per_image, dim=0
+        #    )
+        #    gt_boxes_per_image = gt_boxes[_idx]
+        #    # Replace "pass" statement with your code
+        #    matched_gt_boxes.append(
+        #        rcnn_match_anchors_to_gt(
+        #            proposals_per_image,
+        #            gt_boxes_per_image,
+        #            (0.5, 0.5)
+        #        )
+        #    )
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -855,7 +1008,16 @@ class FasterRCNN(nn.Module):
         # Feel free to delete this line: (but keep variable names same)
         loss_cls = None
         # Replace "pass" statement with your code
-        pass
+        fg_idx, bg_idx = sample_rpn_training(
+            matched_gt_boxes, self.batch_size_per_image * num_images, 0.25
+        )
+        sample_idx = torch.cat((fg_idx, bg_idx))
+
+        gt_cls = matched_gt_boxes[sample_idx, 4].long() + 1
+        loss_cls = F.cross_entropy(
+            pred_cls_logits[sample_idx], gt_cls
+        )
+        
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -926,7 +1088,14 @@ class FasterRCNN(nn.Module):
         ######################################################################
         pred_scores, pred_classes = None, None
         # Replace "pass" statement with your code
-        pass
+        pred_scores = pred_cls_logits.softmax(dim=1)
+        pred_scores, pred_classes = pred_scores.max(dim=1)
+        pred_classes -= 1
+
+        keep = (pred_scores > test_score_thresh) & (pred_classes >= 0)
+        pred_scores = pred_scores[keep]
+        pred_classes = pred_classes[keep]
+        pred_boxes = pred_boxes[keep]
         ######################################################################
         #                            END OF YOUR CODE                        #
         ######################################################################

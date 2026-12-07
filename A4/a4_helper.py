@@ -291,8 +291,9 @@ def inference_with_detector(
     )
 
     if output_dir is not None:
-        det_dir = "mAP/input/detection-results"
-        gt_dir = "mAP/input/ground-truth"
+        os.makedirs(output_dir, exist_ok=True)
+        det_dir = os.path.join(output_dir, "detection-results")
+        gt_dir = os.path.join(output_dir, "ground-truth")
         if os.path.exists(det_dir):
             shutil.rmtree(det_dir)
         os.mkdir(det_dir)

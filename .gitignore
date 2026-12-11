@@ -168,7 +168,10 @@ A3/cifar-10-batches-py
 A4/data/
 A4/mAP/
 A4/image.png
+A4/fcos_detector_regnet_x_8gf.pt
+A5/datasets/coco.pt
 Slides/
 
 # Editor settings
 .vscode/
+

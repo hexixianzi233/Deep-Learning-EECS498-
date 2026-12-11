@@ -112,7 +112,9 @@ def rnn_step_forward(x, prev_h, Wx, Wh, b):
     # and cache variables respectively.
     ##########################################################################
     # Replace "pass" statement with your code
-    pass
+    next_h = torch.tanh(x.mm(Wx) + prev_h.mm(Wh) + b)
+
+    cache = (x, prev_h, Wx, Wh, next_h)
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -142,7 +144,14 @@ def rnn_step_backward(dnext_h, cache):
     # terms of the output value from tanh.
     ##########################################################################
     # Replace "pass" statement with your code
-    pass
+    x, prev_h, Wx, Wh, next_h = cache
+
+    dtanh = dnext_h * (1 - next_h ** 2)
+    dx = dtanh.mm(Wx.t())
+    dprev_h = dtanh.mm(Wh.t())
+    dWx = x.t().mm(dtanh)
+    dWh = prev_h.t().mm(dtanh)
+    db = dtanh.sum(dim=0)
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -174,7 +183,18 @@ def rnn_forward(x, h0, Wx, Wh, b):
     # above. You can use a for loop to help compute the forward pass.
     ##########################################################################
     # Replace "pass" statement with your code
-    pass
+    h = []
+    cache = []
+
+    T = x.shape[1]
+    prev_h = h0
+    for t in range(T):
+        xt = x[:, t, :]
+        prev_h, cache_temp = rnn_step_forward(xt, prev_h, Wx, Wh, b)
+
+        h.append(prev_h)
+        cache.append(cache_temp)
+    h = torch.stack(h, dim=1)
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -207,7 +227,26 @@ def rnn_backward(dh, cache):
     # defined above. You can use a for loop to help compute the backward pass.
     ##########################################################################
     # Replace "pass" statement with your code
-    pass
+    dx = []
+    _, h1, Wx, Wh, _ = cache[0]
+    dprev_h = torch.zeros_like(h1)
+    dWx = torch.zeros_like(Wx)
+    dWh = torch.zeros_like(Wh)
+    db = dprev_h.new_zeros(dprev_h.shape[-1])
+
+    T = dh.shape[1]
+    for t in range(T-1, -1, -1):
+        dht = dh[:, t, :]
+        dnext_h = dht + dprev_h
+
+        dxt, dprev_h, dWx_t, dWh_t, db_t = rnn_step_backward(dnext_h, cache[t])
+
+        dx.insert(0, dxt)
+        dWx += dWx_t
+        dWh += dWh_t
+        db += db_t
+    dx = torch.stack(dx, dim=1)
+    dh0 = dprev_h
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -288,7 +327,7 @@ class WordEmbedding(nn.Module):
     def __init__(self, vocab_size: int, embed_size: int):
         super().__init__()
 
-        # Register parameters
+        # Register parameters  V*D
         self.W_embed = nn.Parameter(
             torch.randn(vocab_size, embed_size).div(math.sqrt(vocab_size))
         )
@@ -300,7 +339,7 @@ class WordEmbedding(nn.Module):
         # TODO: Implement the forward pass for word embeddings.
         ######################################################################
         # Replace "pass" statement with your code
-        pass
+        out = self.W_embed[x]
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -335,7 +374,8 @@ def temporal_softmax_loss(x, y, ignore_index=None):
     ##########################################################################
     # TODO: Implement the temporal softmax loss function.
     #
-    # REQUIREMENT: This part MUST be done in one single line of code!
+    # REQUIREMENT: Th
+    #  part MUST be done in one single line of code!
     #
     # HINT: Look up the function torch.functional.cross_entropy, set
     # ignore_index to the variable ignore_index (i.e., index of NULL) and
@@ -345,7 +385,12 @@ def temporal_softmax_loss(x, y, ignore_index=None):
     # all timesteps and *averaging* across the minibatch.
     ##########################################################################
     # Replace "pass" statement with your code
-    pass
+    loss = F.cross_entropy(
+        x.transpose(1, 2),
+        y,
+        ignore_index=ignore_index if ignore_index is not None else -100,
+        reduction="sum"
+    ).div(x.shape[0])
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -416,7 +461,21 @@ class CaptioningRNN(nn.Module):
         # (2) feature projection (from CNN pooled feature to h0)
         ######################################################################
         # Replace "pass" statement with your code
-        pass
+        self.image_encoder = ImageEncoder(pretrained=image_encoder_pretrained, verbose=False)
+
+        if cell_type == 'attn':
+            self.feat_proj = nn.Conv2d(self.image_encoder.out_channels, hidden_dim, kernel_size=1)
+        else:
+            self.feat_proj = nn.Linear(self.image_encoder.out_channels, hidden_dim)
+        self.word_embedding = WordEmbedding(vocab_size, wordvec_dim)
+
+        if cell_type == 'rnn':
+            self.rnn = RNN(wordvec_dim, hidden_dim)
+        elif cell_type == 'lstm':
+            self.rnn = LSTM(wordvec_dim, hidden_dim)
+        elif cell_type == 'attn':
+            self.rnn = AttentionLSTM(wordvec_dim, hidden_dim)
+        self.output_proj = nn.Linear(hidden_dim, vocab_size)
         ######################################################################
         #                            END OF YOUR CODE                        #
         ######################################################################
@@ -467,7 +526,18 @@ class CaptioningRNN(nn.Module):
         # Do not worry about regularizing the weights or their gradients!
         ######################################################################
         # Replace "pass" statement with your code
-        pass
+        features = self.image_encoder(images)
+
+        if self.cell_type ==  'attn':
+            h0 = self.feat_proj(features)
+        else:
+            h0 = self.feat_proj(features.mean(dim=(2, 3)))
+
+        word_vec = self.word_embedding(captions_in)
+        hn = self.rnn(word_vec, h0)
+        scores = self.output_proj(hn)
+
+        loss = temporal_softmax_loss(scores, captions_out, self.ignore_index)
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -529,7 +599,33 @@ class CaptioningRNN(nn.Module):
         # would both be A.mean(dim=(2, 3)).
         #######################################################################
         # Replace "pass" statement with your code
-        pass
+        features = self.image_encoder(images)
+
+        if self.cell_type == 'attn':
+            A = self.feat_proj(features)
+            prev_h = A.mean(dim=(2, 3))
+            prev_c = prev_h
+        else:
+            prev_h = self.feat_proj(features.mean(dim=(2, 3)))
+            prev_c = torch.zeros_like(prev_h)
+        word = captions.new_full((N,), self._start)
+
+
+
+        for t in range(max_length):
+            word_vec = self.word_embedding(word)
+
+            if self.cell_type == 'rnn':
+                prev_h = self.rnn.step_forward(word_vec, prev_h)
+            elif self.cell_type == 'lstm':
+                prev_h, prev_c = self.rnn.step_forward(word_vec, prev_h, prev_c)
+            elif self.cell_type == 'attn':
+                attn, attn_weights_all[:, t] = dot_product_attention(prev_h, A)
+                prev_h, prev_c = self.rnn.step_forward(word_vec, prev_h, prev_c, attn)
+            scores = self.output_proj(prev_h)
+
+            word = scores.argmax(dim=-1)
+            captions[:, t] = word
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -590,7 +686,18 @@ class LSTM(nn.Module):
         ######################################################################
         next_h, next_c = None, None
         # Replace "pass" statement with your code
-        pass
+        ax = x @ self.Wx  # N * 4H
+        ah = prev_h @ self.Wh  # N * 4H
+        a = ax + ah + self.b  
+        ai, af, ao, ag = a.chunk(4, dim=1)
+
+        i = torch.sigmoid(ai)
+        f = torch.sigmoid(af)
+        o = torch.sigmoid(ao)
+        g = torch.tanh(ag)
+
+        next_c = f * prev_c + i * g
+        next_h = o * torch.tanh(next_c)
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -624,7 +731,17 @@ class LSTM(nn.Module):
         ######################################################################
         hn = None
         # Replace "pass" statement with your code
-        pass
+        hn = []
+        prev_h = h0
+        prev_c = torch.zeros_like(h0)
+    
+        T = x.shape[1]
+        for t in range(T):
+            xt = x[:, t, :]
+            prev_h, prev_c = self.step_forward(xt, prev_h, prev_c)
+
+            hn.append(prev_h)
+        hn = torch.stack(hn, dim=1)
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -655,7 +772,13 @@ def dot_product_attention(prev_h, A):
     # functions. HINT: Make sure you reshape attn_weights back to (N, 4, 4)! #
     ##########################################################################
     # Replace "pass" statement with your code
-    pass
+    flat_A = A.reshape(N, H, -1)
+    
+    attn_weights = ((prev_h.unsqueeze(1)) @ flat_A) / math.sqrt(H)# N*1*H @ N*H*16 = N*1*16
+    attn_weights = torch.softmax(attn_weights, dim=-1)
+
+    attn = (flat_A @ attn_weights.permute(0, 2, 1)).squeeze(-1)
+    attn_weights = attn_weights.reshape(N, D_a, D_a)
     ##########################################################################
     #                             END OF YOUR CODE                           #
     ##########################################################################
@@ -719,7 +842,19 @@ class AttentionLSTM(nn.Module):
         #######################################################################
         next_h, next_c = None, None
         # Replace "pass" statement with your code
-        pass
+        ax = x @ self.Wx
+        ah = prev_h @ self.Wh
+        aattn = attn @ self.Wattn
+        a = ax + ah + aattn + self.b
+
+        ai, af, ao, ag = a.chunk(4, dim=-1)
+        i = ai.sigmoid()
+        f = af.sigmoid()
+        o = ao.sigmoid()
+        g = ag.tanh()
+
+        next_c = f * prev_c + i * g
+        next_h = o * next_c.tanh()
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################
@@ -762,7 +897,20 @@ class AttentionLSTM(nn.Module):
         ######################################################################
         hn = None
         # Replace "pass" statement with your code
-        pass
+        hn = []
+
+        prev_h = h0
+        prev_c = c0
+
+        T = x.shape[1]
+        for t in range(T):
+            xt = x[:, t, :]
+            attn, _ = dot_product_attention(prev_h, A)
+            prev_h, prev_c = self.step_forward(xt, prev_h, prev_c, attn)
+
+            hn.append(prev_h)
+
+        hn = torch.stack(hn, dim=1)
         ######################################################################
         #                           END OF YOUR CODE                         #
         ######################################################################

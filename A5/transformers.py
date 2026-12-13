@@ -33,7 +33,8 @@ def generate_token_dict(vocab):
     # elements in between as consequetive number.                                #
     ##############################################################################
     # Replace "pass" statement with your code
-    pass
+    for idx, string in enumerate(vocab):
+        token_dict[string] = idx
     ##############################################################################
     #               END OF YOUR CODE                                             #
     ##############################################################################
@@ -74,7 +75,12 @@ def prepocess_input_sequence(
     # appropriate value for the complete token.
     ##############################################################################
     # Replace "pass" statement with your code
-    pass
+    for token in input_str.split():
+        if token in spc_tokens:
+            out.append(token_dict[token])
+        else:
+            for digit in token:
+                out.append(token_dict[digit])
     ##############################################################################
     #               END OF YOUR CODE                                             #
     ##############################################################################
@@ -116,7 +122,16 @@ def scaled_dot_product_two_loop_single(
     # using weighted sum becomes an output to the Kth query vector                #
     ###############################################################################
     # Replace "pass" statement with your code
-    pass
+    K, M = query.shape
+    weight = query.new_empty(K, K)
+
+    for i in range(K):
+        for j in range(K):
+            weight[i, j] = (query[i] * key[j]).sum()
+    weight /= M ** 0.5
+    weight = torch.softmax(weight, dim=-1)
+
+    out = weight @ value
     ##############################################################################
     #               END OF YOUR CODE                                             #
     ##############################################################################
@@ -163,7 +178,15 @@ def scaled_dot_product_two_loop_batch(
     # Hint: look at torch.bmm                                                     #
     ###############################################################################
     # Replace "pass" statement with your code
-    pass
+    weight = query.new_empty(N, K, K)
+
+    for i in range(K):
+        for j in range(K):
+            weight[:, i, j] = (query[:, i] * key[:, j]).sum(dim=-1)
+    weight /= M ** 0.5
+    weight = torch.softmax(weight, dim=-1)
+
+    out = weight @ value
     ##############################################################################
     #               END OF YOUR CODE                                             #
     ##############################################################################
@@ -218,16 +241,17 @@ def scaled_dot_product_no_loop_batch(
     # Hint: look at torch.bmm and torch.masked_fill                               #
     ###############################################################################
     # Replace "pass" statement with your code
-    pass
+    weight = (query @ key.transpose(1, 2)) / (M ** 0.5)
     if mask is not None:
         ##########################################################################
         # TODO: Apply the mask to the weight matrix by assigning -1e9 to the     #
         # positions where the mask value is True, otherwise keep it as it is.    #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        weight = weight.masked_fill(mask, -1e9)
     # Replace "pass" statement with your code
-    pass
+    weights_softmax = torch.softmax(weight, dim=-1)
+    y = weights_softmax @ value
     ##############################################################################
     #               END OF YOUR CODE                                             #
     ##############################################################################
@@ -268,7 +292,15 @@ class SelfAttention(nn.Module):
         # as given above. self.q, self.k, and self.v respectively.               #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        self.q = nn.Linear(dim_in, dim_q)
+        self.k = nn.Linear(dim_in, dim_q)
+        self.v = nn.Linear(dim_in, dim_v)
+
+        c_q = (6 / (dim_in + dim_q)) ** 0.5
+        c_v = (6 / (dim_in + dim_v)) ** 0.5
+        nn.init.uniform_(self.q.weight, -c_q, c_q)
+        nn.init.uniform_(self.k.weight, -c_q, c_q)
+        nn.init.uniform_(self.v.weight, -c_v, c_v)
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -303,7 +335,9 @@ class SelfAttention(nn.Module):
         # variable self.weights_softmax                                          #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        y, self.weights_softmax = scaled_dot_product_no_loop_batch(
+            self.q(query), self.k(key), self.v(value), mask
+        )
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -345,16 +379,23 @@ class MultiHeadAttention(nn.Module):
 
         ##########################################################################
         # TODO: Initialize two things here:                                      #
-        # 1.) Use nn.ModuleList to initialze a list of SingleHeadAttention layer #
+        # 1. Use nn.ModuleList to initialze a list of SingleHeadAttention layer #
         # modules.The length of this list should be equal to num_heads with each #
         # SingleHeadAttention layer having input dimension as dim_in, and query  #
         # , key, and value dimension as dim_out.                                 #
-        # 2.) Use nn.Linear to map the output of nn.Modulelist block back to     #
+        # 2. Use nn.Linear to map the output of nn.Modulelist block back to     #
         # dim_in. Initialize the weights using the strategy mentioned in         #
         # SelfAttention.                                                         #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        self.heads = nn.ModuleList([
+            SelfAttention(dim_in, dim_out, dim_out)
+            for _ in range(num_heads)
+        ])
+
+        self.mapping = nn.Linear(num_heads * dim_out, dim_in)
+        c = (6 / (num_heads * dim_out + dim_in)) ** 0.5
+        nn.init.uniform_(self.mapping.weight, -c, c)
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -398,7 +439,13 @@ class MultiHeadAttention(nn.Module):
         # nn.Linear mapping function defined in the initialization step.         #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        out = [
+            head(query, key, value, mask)
+            for head in self.heads
+        ]
+
+        concat = torch.cat(out, dim=-1)
+        y = self.mapping(concat)
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -435,7 +482,8 @@ class LayerNormalization(nn.Module):
         # shift initializations with nn.Parameter                                #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        self.gamma = nn.Parameter(torch.ones(emb_dim))
+        self.beta = nn.Parameter(torch.zeros(emb_dim))
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -462,7 +510,12 @@ class LayerNormalization(nn.Module):
         # the standard deviation.                                                #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        mean = x.mean(dim=-1, keepdim=True)
+        var = x.var(dim=-1, correction=0, keepdim=True)
+        std = (var + self.epsilon).sqrt()
+
+        x_hat = (x - mean) / std
+        y = self.gamma * x_hat + self.beta
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -500,7 +553,11 @@ class FeedForwardBlock(nn.Module):
         # change?                                                                #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        self.l1 = nn.Linear(inp_dim, hidden_dim_feedforward)
+        self.l2 = nn.Linear(hidden_dim_feedforward, inp_dim)
+
+        nn.init.xavier_uniform_(self.l1.weight)
+        nn.init.xavier_uniform_(self.l2.weight)
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -522,7 +579,9 @@ class FeedForwardBlock(nn.Module):
         # no activation after the second MLP                                      #
         ###########################################################################
         # Replace "pass" statement with your code
-        pass
+        hidden = self.l1(x)
+        hidden = F.relu(hidden)
+        y = self.l2(hidden)
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -551,7 +610,7 @@ class EncoderBlock(nn.Module):
         
         The architecture is as follows:
         
-       inp - multi_head_attention - out1 - layer_norm(out1 + inp) - dropout - out2 \ 
+       inp - multi_head_attention - out1 - layer_norm(out1 + inp) - dropout - out2  
         - feedforward - out3 - layer_norm(out3 + out2) - dropout - out
         
         Here, inp is input of the MultiHead Attention of shape (N, K, M), out1, 
@@ -597,7 +656,11 @@ class EncoderBlock(nn.Module):
         # 4. A Dropout layer with given dropout parameter                        #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        self.MultiHead = MultiHeadAttention(num_heads, emb_dim, emb_dim // num_heads)
+        self.Norm1 = LayerNormalization(emb_dim)
+        self.Norm2 = LayerNormalization(emb_dim)
+        self.FeedForward = FeedForwardBlock(emb_dim, feedforward_dim)
+        self.Dropout = nn.Dropout(dropout)
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -622,7 +685,11 @@ class EncoderBlock(nn.Module):
         # reference from the architecture written in the fucntion documentation. #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        attention = self.MultiHead(x, x, x)
+        mid = self.Dropout(self.Norm1(attention + x))
+
+        feedforward = self.FeedForward(mid)
+        y = self.Dropout(self.Norm2(feedforward + mid))
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -655,7 +722,9 @@ def get_subsequent_mask(seq):
     #                                                                             #
     ###############################################################################
     # Replace "pass" statement with your code
-    pass
+    N, K = seq.shape
+    mask = torch.triu(torch.ones(K, K, dtype=torch.bool, device=seq.device), diagonal=1)
+    mask = mask.unsqueeze(dim=0).expand(N, -1, -1)
     ##############################################################################
     #               END OF YOUR CODE                                             #
     ##############################################################################
@@ -741,7 +810,15 @@ class DecoderBlock(nn.Module):
         ##########################################################################
 
         # Replace "pass" statement with your code
-        pass
+        self.attention_self = MultiHeadAttention(num_heads, emb_dim, emb_dim // num_heads)
+        self.attention_cross = MultiHeadAttention(num_heads, emb_dim, emb_dim // num_heads)
+
+        self.feed_forward = FeedForwardBlock(emb_dim, feedforward_dim)
+
+        self.norm1 = LayerNormalization(emb_dim)
+        self.norm2 = LayerNormalization(emb_dim)
+        self.norm3 = LayerNormalization(emb_dim)
+        self.dropout = nn.Dropout(dropout)
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -771,7 +848,14 @@ class DecoderBlock(nn.Module):
         # pass. Don't forget to apply the residual connections for different layers.
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        att_self = self.attention_self(dec_inp, dec_inp, dec_inp, mask)
+        norm_self = self.dropout(self.norm1(dec_inp + att_self))
+
+        att_cross = self.attention_cross(norm_self, enc_inp, enc_inp)
+        norm_cross = self.dropout(self.norm2(norm_self + att_cross))
+
+        ff = self.feed_forward(norm_cross)
+        y = self.dropout(self.norm3(norm_cross + ff))
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -885,7 +969,8 @@ def position_encoding_simple(K: int, M: int) -> Tensor:
     # times to create a tensor of the required output shape                      #
     ##############################################################################
     # Replace "pass" statement with your code
-    pass
+    position = torch.arange(K) / K
+    y = position[None, :, None].expand(-1, -1, M)
     ##############################################################################
     #               END OF YOUR CODE                                             #
     ##############################################################################
@@ -913,7 +998,14 @@ def position_encoding_sinusoid(K: int, M: int) -> Tensor:
     # alternating sines and cosines along the embedding dimension M.             #
     ##############################################################################
     # Replace "pass" statement with your code
-    pass
+    position = torch.arange(K)[:, None] # K * 1
+    dim = torch.arange(M)  # M,
+    a = dim // M
+    angle = position / (10000 ** a) # K * M
+
+    y = torch.empty(1, K, M)
+    y[0, :, ::2] = angle[:, ::2].sin()
+    y[0, :, 1::2] = angle[:, 1::2].cos()
     ##############################################################################
     #               END OF YOUR CODE                                             #
     ##############################################################################
@@ -963,7 +1055,7 @@ class Transformer(nn.Module):
         # name of this layer as self.emb_layer                                   #
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        self.emb_layer = nn.Embedding(vocab_len, emb_dim)
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################
@@ -1017,7 +1109,10 @@ class Transformer(nn.Module):
         # Hint: the mask shape will depend on the Tensor ans_b
         ##########################################################################
         # Replace "pass" statement with your code
-        pass
+        enc_out = self.encoder(q_emb_inp)
+        mask = get_subsequent_mask(ans_b[:, :-1])
+
+        dec_out = self.decoder(a_emb_inp, enc_out, mask).flatten(0, 1)
         ##########################################################################
         #               END OF YOUR CODE                                         #
         ##########################################################################

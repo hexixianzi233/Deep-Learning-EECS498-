@@ -5,7 +5,7 @@ import time
 import matplotlib.pyplot as plt
 import seaborn
 import torch
-
+from transformers import get_subsequent_mask
 
 def load_coco_captions(path: str = "./datasets/coco.pt"):
     """
@@ -242,7 +242,7 @@ def val(model, dataloader, loss_func, batch_size, device=torch.device("cpu")):
         epoch_loss.append(loss.item())
 
     avg_epoch_loss = sum(epoch_loss) / len(epoch_loss)
-    return avg_epoch_loss / (batch_size * 4), n_correct / total
+    return sum(epoch_loss) / total, num_correct / total
 
 
 def inference(model, inp_exp, inp_exp_pos, out_pos_exp, out_seq_len):
@@ -255,7 +255,8 @@ def inference(model, inp_exp, inp_exp_pos, out_pos_exp, out_seq_len):
     for i in range(out_seq_len - 1):
         ans_emb = model.emb_layer(y_init)
         a_emb_inp = ans_emb + out_pos_exp[:, : y_init.shape[1], :]
-        dec_out = model.decoder(a_emb_inp, enc_out, None)
+        mask = get_subsequent_mask(y_init)
+        dec_out = model.decoder(a_emb_inp, enc_out, mask)
         _, next_word = torch.max(
             dec_out[0, y_init.shape[1] - 1 : y_init.shape[1]], dim=1
         )

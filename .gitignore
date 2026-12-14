@@ -170,9 +170,11 @@ A4/mAP/
 A4/image.png
 A4/fcos_detector_regnet_x_8gf.pt
 A5/datasets/coco.pt
+A6/MNIST_data/
 Slides/
 
 # Editor settings
 .vscode/
 
 A5/transformer1.pt
+A6/cvae.pt

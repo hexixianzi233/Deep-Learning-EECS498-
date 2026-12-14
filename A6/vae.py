@@ -32,7 +32,21 @@ class VAE(nn.Module):
         # be tensors of shape (N, Z).                                             #
         ###########################################################################
         # Replace "pass" statement with your code
-        pass
+        self.hidden_dim = 256
+        H = self.hidden_dim
+        Z = self.latent_size
+
+        self.encoder = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(input_size, H),
+            nn.ReLU(),
+            nn.Linear(H, H),
+            nn.ReLU(),
+            nn.Linear(H, H),
+            nn.ReLU()
+        )
+        self.mu_layer = nn.Linear(H, Z)
+        self.logvar_layer = nn.Linear(H, Z)
         ###########################################################################
         # TODO: Implement the fully-connected decoder architecture described in   #
         # the notebook. Specifically, self.decoder should be a network that inputs#
@@ -40,7 +54,17 @@ class VAE(nn.Module):
         # estimated images of shape (N, 1, H, W).                                 #
         ###########################################################################
         # Replace "pass" statement with your code
-        pass
+        self.decoder = nn.Sequential(
+            nn.Linear(Z, H),
+            nn.ReLU(),
+            nn.Linear(H, H),
+            nn.ReLU(),
+            nn.Linear(H, H),
+            nn.ReLU(),
+            nn.Linear(H, input_size),
+            nn.Sigmoid(),
+            nn.Unflatten(1, (1, 28, 28))
+        )
         ###########################################################################
         #                                      END OF YOUR CODE                   #
         ###########################################################################
@@ -71,7 +95,13 @@ class VAE(nn.Module):
         # (3) Pass z through the decoder to resconstruct x                        #
         ###########################################################################
         # Replace "pass" statement with your code
-        pass
+        hidden = self.encoder(x)
+        mu = self.mu_layer(hidden)
+        logvar = self.logvar_layer(hidden)
+
+        z = reparametrize(mu, logvar)
+
+        x_hat = self.decoder(z)
         ###########################################################################
         #                                      END OF YOUR CODE                   #
         ###########################################################################
@@ -98,15 +128,38 @@ class CVAE(nn.Module):
         # log-variance estimates of the latent space (N, Z)                       #
         ###########################################################################
         # Replace "pass" statement with your code
-        pass
+        self.hidden_dim = 256
+        H = self.hidden_dim
+        Z = self.latent_size
+        C = self.num_classes
 
+        self.encoder = nn.Sequential(
+            nn.Linear(input_size + C, H),
+            nn.ReLU(),
+            nn.Linear(H, H),
+            nn.ReLU(),
+            nn.Linear(H, H),
+            nn.ReLU()
+        )
+        self.mu_layer = nn.Linear(H, Z)
+        self.logvar_layer = nn.Linear(H, Z)
         ###########################################################################
         # TODO: Define a fully-connected decoder as described in the notebook that#
         # transforms the latent space (N, Z + C) to the estimated images of shape #
         # (N, 1, H, W).                                                           #
         ###########################################################################
         # Replace "pass" statement with your code
-        pass
+        self.decoder = nn.Sequential(
+            nn.Linear(Z + C, H),
+            nn.ReLU(),
+            nn.Linear(H, H),
+            nn.ReLU(),
+            nn.Linear(H, H),
+            nn.ReLU(),
+            nn.Linear(H, input_size),
+            nn.Sigmoid(),
+            nn.Unflatten(1, (1, 28, 28))
+        )
         ###########################################################################
         #                                      END OF YOUR CODE                   #
         ###########################################################################
@@ -139,7 +192,17 @@ class CVAE(nn.Module):
         #     resconstruct x                                                      #
         ###########################################################################
         # Replace "pass" statement with your code
-        pass
+        x = x.flatten(1)
+        input = torch.cat((x, c), dim=-1)
+
+        hidden = self.encoder(input)
+        mu = self.mu_layer(hidden)
+        logvar = self.logvar_layer(hidden)
+
+        z = reparametrize(mu, logvar)
+        decoder_input = torch.cat((z, c), dim=-1)
+        
+        x_hat = self.decoder(decoder_input)
         ###########################################################################
         #                                      END OF YOUR CODE                   #
         ###########################################################################
@@ -175,7 +238,8 @@ def reparametrize(mu, logvar):
     # scaling by posterior mu and sigma to estimate z                             #
     ###############################################################################
     # Replace "pass" statement with your code
-    pass
+    eps = torch.randn_like(mu)
+    z = mu + logvar.exp().sqrt() * eps
     ###############################################################################
     #                              END OF YOUR CODE                               #
     ###############################################################################
@@ -205,7 +269,15 @@ def loss_function(x_hat, x, mu, logvar):
     # notebook                                                                    #
     ###############################################################################
     # Replace "pass" statement with your code
-    pass
+    N = x.shape[0]
+
+    recon_loss = F.binary_cross_entropy(
+        x_hat, x, reduction="sum"
+    )
+    var = logvar.exp()
+    KL_div = -0.5 * (1 + logvar - mu ** 2 - var).sum()
+
+    loss = (recon_loss + KL_div) / N
     ###############################################################################
     #                            END OF YOUR CODE                                 #
     ###############################################################################

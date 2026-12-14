@@ -337,10 +337,11 @@ def train_vae(epoch, model, train_loader, cond=False):
     num_classes = 10
     loss = None
     optimizer = optim.Adam(model.parameters(), lr=1e-3)
+    device = next(model.parameters()).device
     for batch_idx, (data, labels) in enumerate(train_loader):
-        data = data.to(device="cuda:0")
+        data = data.to(device)
         if cond:
-            one_hot_vec = one_hot(labels, num_classes).to(device="cuda")
+            one_hot_vec = one_hot(labels, num_classes).to(device)
             recon_batch, mu, logvar = model(data, one_hot_vec)
         else:
             recon_batch, mu, logvar = model(data)

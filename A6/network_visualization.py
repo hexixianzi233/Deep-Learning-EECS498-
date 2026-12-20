@@ -41,7 +41,15 @@ def compute_saliency_maps(X, y, model):
     # Hint: X.grad.data stores the gradients                                     #
     ##############################################################################
     # Replace "pass" statement with your code
-    pass
+    N = y.shape[0]
+
+    scores = model(X)
+
+    idx = torch.arange(N, device=X.device)
+    correct_scores = scores[idx, y]
+    correct_scores.sum().backward()
+
+    saliency = X.grad.data.abs().max(dim=1).values
     ##############################################################################
     #               END OF YOUR CODE                                             #
     ##############################################################################
@@ -84,7 +92,23 @@ def make_adversarial_attack(X, target_y, model, max_iter=100, verbose=True):
     # You can print your progress over iterations to check your algorithm.       #
     ##############################################################################
     # Replace "pass" statement with your code
-    pass
+    for iter in range(max_iter):
+        X_adv.grad = None
+
+        scores = model(X_adv)
+        target_scores = scores[0, target_y]
+
+        if verbose:
+            print('Iteration %d: target score %.3f, max score %.3f' % (iter, target_scores.item(), scores.max().item()))
+
+        if(scores.argmax().item() == target_y):
+            break
+
+        target_scores.backward()
+
+        with torch.no_grad():
+            dX = learning_rate * X_adv.grad / torch.linalg.vector_norm(X_adv.grad).clamp_min(1e-12)
+            X_adv += dX
     ##############################################################################
     #                             END OF YOUR CODE                               #
     ##############################################################################
@@ -119,7 +143,17 @@ def class_visualization_step(img, target_y, model, **kwargs):
     # after each step.                                                     #
     ########################################################################
     # Replace "pass" statement with your code
-    pass
+    scores = model(img)
+    target_score = scores[0, target_y]
+
+    loss = target_score - l2_reg * (img ** 2).sum()
+    loss.backward()
+
+    with torch.no_grad():
+        dx = learning_rate * img.grad / torch.linalg.vector_norm(img.grad).clamp_min(1e-12)
+        img += dx    
+
+    img.grad.zero_()
     ########################################################################
     #                             END OF YOUR CODE                         #
     ########################################################################

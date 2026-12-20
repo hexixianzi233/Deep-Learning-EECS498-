@@ -171,6 +171,7 @@ A4/image.png
 A4/fcos_detector_regnet_x_8gf.pt
 A5/datasets/coco.pt
 A6/MNIST_data/
+A6/datasets/imagenet_val_25.npz
 Slides/
 
 # Editor settings
@@ -178,3 +179,8 @@ Slides/
 
 A5/transformer1.pt
 A6/cvae.pt
+A6/styles/jiu.jpg
+A6/styles/jiang.jpg
+A6/styles/ren.jpg
+A6/styles/test1.jpg
+A6/styles/uu.jpg

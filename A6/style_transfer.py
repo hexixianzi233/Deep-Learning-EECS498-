@@ -31,7 +31,9 @@ def content_loss(content_weight, content_current, content_original):
     # TODO: Compute the content loss for style transfer.                       #
     ############################################################################
     # Replace "pass" statement with your code
-    pass
+    content_loss = content_weight * ((content_current - content_original) ** 2).sum()
+
+    return content_loss
     ############################################################################
     #                               END OF YOUR CODE                           #
     ############################################################################
@@ -57,7 +59,13 @@ def gram_matrix(features, normalize=True):
     # Don't forget to implement for both normalized and non-normalized version #
     ############################################################################
     # Replace "pass" statement with your code
-    pass
+    N, C, H ,W = features.shape
+    features = features.reshape(N, C, -1) # N, C, H*W
+
+    gram = features @ features.transpose(1, 2)
+
+    if normalize == True:
+        gram /= C * H * W
     ############################################################################
     #                               END OF YOUR CODE                           #
     ############################################################################
@@ -89,7 +97,13 @@ def style_loss(feats, style_layers, style_targets, style_weights):
     # You will need to use your gram_matrix function.                          #
     ############################################################################
     # Replace "pass" statement with your code
-    pass
+    style_loss = 0
+
+    for layer, target, weight in zip(style_layers, style_targets, style_weights):
+        G = gram_matrix(feats[layer])
+        style_loss += weight * ((G - target) ** 2).sum() 
+        
+    return style_loss
     ############################################################################
     #                               END OF YOUR CODE                           #
     ############################################################################
@@ -112,15 +126,19 @@ def tv_loss(img, tv_weight):
     # Your implementation should be vectorized and not require any loops!      #
     ############################################################################
     # Replace "pass" statement with your code
-    pass
+    loss_hor = ((img[0, :, 1:, :] - img[0, :, :-1, :]) ** 2).sum()
+    loss_ver = ((img[0, :, :, 1:] - img[0, :, :, :-1]) ** 2).sum()
+
+    tv_loss = tv_weight * (loss_hor + loss_ver)
+    return tv_loss
     ############################################################################
     #                               END OF YOUR CODE                           #
     ############################################################################
 
 
 def guided_gram_matrix(features, masks, normalize=True):
-  """
-  Inputs:
+    """
+    Inputs:
     - features: PyTorch Tensor of shape (N, R, C, H, W) giving features for
       a batch of N images.
     - masks: PyTorch Tensor of shape (N, R, H, W)
@@ -130,19 +148,29 @@ def guided_gram_matrix(features, masks, normalize=True):
     Returns:
     - gram: PyTorch Tensor of shape (N, R, C, C) giving the
       (optionally normalized) guided Gram matrices for the N input images.
-  """
-  guided_gram = None
-  ##############################################################################
-  # TODO: Compute the guided Gram matrix from features.                        #
-  # Apply the regional guidance mask to its corresponding feature and          #
-  # calculate the Gram Matrix. You are allowed to use one for-loop in          #
-  # this problem.                                                              #
-  ##############################################################################
-  # Replace "pass" statement with your code
-  pass
-  ##############################################################################
-  #                               END OF YOUR CODE                             #
-  ##############################################################################
+    """
+    guided_gram = None
+    ##############################################################################
+    # TODO: Compute the guided Gram matrix from features.                        #
+    # Apply the regional guidance mask to its corresponding feature and          #
+    # calculate the Gram Matrix. You are allowed to use one for-loop in          #
+    # this problem.                                                              #
+    ##############################################################################
+    # Replace "pass" statement with your code
+    N, R, C, H, W = features.shape
+
+    masks = masks.unsqueeze(dim=2)
+    feats_guided = features * masks
+
+    feats_guided = feats_guided.reshape(N*R, C, H, W)
+
+    guided_gram = gram_matrix(feats_guided, normalize=normalize)
+    guided_gram = guided_gram.reshape(N, R, C, C)
+
+    return guided_gram
+    ##############################################################################
+    #                               END OF YOUR CODE                             #
+    ##############################################################################
 
 
 def guided_style_loss(feats, style_layers, style_targets, style_weights, content_masks):
@@ -169,7 +197,13 @@ def guided_style_loss(feats, style_layers, style_targets, style_weights, content
     # TODO: Computes the guided style loss at a set of layers.                 #
     ############################################################################
     # Replace "pass" statement with your code
-    pass
+    loss = 0
+
+    for layer, target, weight in zip(style_layers, style_targets, style_weights):
+        G = guided_gram_matrix(feats[layer], content_masks[layer])
+        loss += weight * ((G - target) ** 2).sum()
+
+    return loss
     ############################################################################
     #                               END OF YOUR CODE                           #
     ############################################################################

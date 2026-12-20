@@ -12,7 +12,7 @@ import torch
 import torch.optim as optim
 import torchvision.datasets as dset
 import torchvision.transforms as T
-from scipy.ndimage.filters import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d
 from torch import nn
 from torch.utils.data import DataLoader, sampler
 
@@ -176,10 +176,10 @@ def load_imagenet_val(num=None, path="./datasets/imagenet_val_25.npz"):
         print("file %s not found" % imagenet_fn)
         print("Run the above cell to download the data")
         assert False, "Need to download imagenet_val_25.npz"
-    f = np.load(imagenet_fn, allow_pickle=True)
-    X = f["X"]
-    y = f["y"]
-    class_names = f["label_map"].item()
+    with np.load(imagenet_fn, allow_pickle=True) as f:
+        X = f["X"]
+        y = f["y"]
+        class_names = f["label_map"].item()
     if num is not None:
         X = X[:num]
         y = y[:num]
